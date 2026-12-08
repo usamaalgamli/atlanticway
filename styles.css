@@ -327,3 +327,4 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 @media print { .contact-cards { display: none; } }
 .send-actions .ico { color: inherit; }
 .docs-list .intro.tip { color: var(--ink); background: var(--accent-soft); border-inline-start: 4px solid var(--accent); border-radius: 8px; padding: 12px 14px; max-width: none; font-weight: 500; margin-top: 10px; }
+.banner-inline.warn { background: var(--warn-soft, #fff4e0); border: 1px solid var(--warn, #c98a1b); color: var(--ink); margin-bottom: 10px; }

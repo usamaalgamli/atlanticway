@@ -83,10 +83,25 @@
 
   // ---------- draft ----------
   let saveTimer = null;
+  function saveDraftNow() {
+    clearTimeout(saveTimer); saveTimer = null;
+    if (state.view === 'info' || state.view === 'send') store.set(DRAFT_KEY, { v: state.v, r: state.r, lang: state.lang, at: Date.now() });
+  }
   function saveDraftSoon() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => store.set(DRAFT_KEY, { v: state.v, r: state.r, lang: state.lang }), 400);
+    saveTimer = setTimeout(saveDraftNow, 150);
   }
+  // phones may freeze or close the page as soon as the person switches apps: save at once
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveDraftNow(); });
+  window.addEventListener('pagehide', saveDraftNow);
+  window.addEventListener('blur', () => { if (saveTimer) saveDraftNow(); });
+  document.addEventListener('freeze', saveDraftNow);
+  function storageWorks() {
+    try { localStorage.setItem('iq-test', '1'); const ok = localStorage.getItem('iq-test') === '1'; localStorage.removeItem('iq-test'); return ok; } catch (e) { return false; }
+  }
+  const IN_APP = /FBAN|FBAV|FB_IAB|FBIOS|Instagram|Snapchat|TikTok|musical_ly|BytedanceWebview|Line\/|MicroMessenger|Messenger/i.test(navigator.userAgent || '');
+  const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* not supported */ }
   function loadDraft() {
     const d = store.get(DRAFT_KEY);
     if (d && (Object.keys(d.v || {}).length || Object.keys(d.r || {}).length)) {
@@ -402,6 +417,9 @@
     const banner = restored ? h('div', { class: 'banner-inline info' }, h('span', null, t('draftRestored')), h('button', {
       type: 'button', class: 'btn link', onclick: () => { store.del(DRAFT_KEY); state.v = {}; state.r = {}; state.errors = {}; renderInfo(false); window.scrollTo({ top: 0 }); },
     }, t('clearDraft'))) : null;
+    const noSave = !storageWorks() ? h('div', { class: 'banner-inline warn', role: 'alert' }, h('span', null, t('noSave'))) : null;
+    const inApp = IN_APP ? h('div', { class: 'banner-inline warn' }, h('span', null, t('inApp') + ' ' + (IS_ANDROID ? '' : t('iosHint'))),
+      IS_ANDROID ? h('a', { class: 'btn link', href: 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end' }, t('openChrome')) : null) : null;
 
     const secs = SECTIONS.map((s, i) => h('section', { class: 'sec-card', id: 'sec-' + s.id, 'aria-labelledby': 'h-' + s.id },
       h('div', { class: 'sec-head' },
@@ -412,7 +430,7 @@
     const submitBtn = h('button', { type: 'submit', class: 'btn primary big', id: 'submit-btn' }, t(STATIC ? 'continueSend' : 'saveContinue'));
     const form = h('form', { id: 'info-form', novalidate: true },
       h('div', { class: 'page-head' }, h('p', { class: 'eyebrow' }, t('stepInfo')), h('p', { class: 'intro lead' }, t('formIntro'))),
-      banner, secs,
+      noSave, inApp, banner, secs,
       h('div', { class: 'submit-area' }, h('p', { id: 'form-msg', class: 'form-msg bad', role: 'alert', hidden: true }), submitBtn, h('p', { class: 'autosave' }, t('autosave'))));
     form.addEventListener('submit', (e) => { e.preventDefault(); submitInfo(); });
     $('main').replaceChildren(form);
@@ -447,9 +465,10 @@
     }
     if (STATIC) {
       store.set(DRAFT_KEY, { lang: state.lang, v: state.v, r: state.r });
-      const prev = store.get(SEND_KEY, sessionStorage);
+      const prev = store.get(SEND_KEY, sessionStorage) || store.get(SEND_KEY);
       state.ref = (prev && prev.ref) || newRef();
       store.set(SEND_KEY, { ref: state.ref }, sessionStorage);
+      store.set(SEND_KEY, { ref: state.ref });
       state.view = 'send';
       render(); window.scrollTo({ top: 0 });
       return;
@@ -696,7 +715,7 @@
     const clear = h('button', { type: 'button', class: 'btn link danger' }, t('clearMine'));
     clear.addEventListener('click', () => {
       if (!clear.dataset.armed) { clear.dataset.armed = '1'; clear.textContent = t('clearConfirm'); return; }
-      store.del(DRAFT_KEY); store.del(SEND_KEY, sessionStorage);
+      store.del(DRAFT_KEY); store.del(SEND_KEY, sessionStorage); store.del(SEND_KEY);
       state.v = {}; state.r = {}; state.errors = {}; state.ref = null;
       $('main').replaceChildren(h('section', { class: 'done' }, h('h2', { tabindex: '-1', id: 'done-title' }, t('cleared')),
         h('button', { type: 'button', class: 'btn primary', onclick: () => { state.view = 'info'; render(false); window.scrollTo({ top: 0 }); } }, t('startNew'))));
