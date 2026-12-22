@@ -328,3 +328,30 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .send-actions .ico { color: inherit; }
 .docs-list .intro.tip { color: var(--ink); background: var(--accent-soft); border-inline-start: 4px solid var(--accent); border-radius: 8px; padding: 12px 14px; max-width: none; font-weight: 500; margin-top: 10px; }
 .banner-inline.warn { background: var(--warn-soft, #fff4e0); border: 1px solid var(--warn, #c98a1b); color: var(--ink); margin-bottom: 10px; }
+
+/* country search box */
+.cbox { position: relative; }
+.cbox-list { position: absolute; z-index: 30; inset-inline: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.12); max-height: 300px; overflow-y: auto; }
+.cbox-opt { display: flex; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 8px; cursor: pointer; font-size: 15px; }
+.cbox-opt:hover, .cbox-opt.active { background: var(--accent-soft); }
+.cbox-alt { color: var(--muted); font-size: 13px; }
+.cbox-none { padding: 10px 12px; color: var(--muted); font-size: 14px; }
+
+/* save bar, always visible at the bottom while filling in */
+.savebar { position: sticky; bottom: 0; z-index: 20; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 -4px 18px rgba(0,0,0,.08); }
+.savebar .btn { gap: 8px; display: inline-flex; align-items: center; }
+.savebar .btn .ico { color: inherit; }
+.savebar .btn.pulse { transform: scale(.96); transition: transform .15s; }
+.save-status { font-size: 14px; color: var(--muted); }
+.save-status.good { color: var(--ok); }
+.save-status.bad { color: var(--danger); }
+
+/* continue on another phone */
+.backup { margin: 4px 0 14px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.backup summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.backup .intro { margin: 10px 0; }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media print { .savebar, .backup { display: none; } }
+.savebar { flex-wrap: nowrap; padding: 8px 12px; }
+.savebar .btn { min-height: 40px; padding: 6px 16px; flex: none; }
+.save-status { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; }

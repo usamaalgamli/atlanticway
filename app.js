@@ -3,6 +3,27 @@
   'use strict';
   const SECTIONS = window.INTAKE_SCHEMA.sections;
   const DOCS = window.INTAKE_SCHEMA.docs;
+  const COUNTRIES = window.INTAKE_SCHEMA.countries || [];
+  const COUNTRY_BY_CODE = Object.fromEntries(COUNTRIES.map((c) => [c.v, c]));
+  const COUNTRY_ALIASES = { US: ['أمريكا', 'امريكا', 'USA', 'America'], GB: ['بريطانيا', 'انكلترا', 'إنجلترا', 'UK', 'Britain', 'England'], AE: ['الامارات', 'UAE', 'Emirates'], NL: ['Holland'], CZ: ['Czech Republic'], KR: ['Korea'], SY: ['Syria'], IR: ['Persia'], TR: ['Turkey'] };
+  const normName = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f\u064B-\u0652\u0670\u0640]/g, '').toLowerCase()
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const COUNTRY_KEYS = COUNTRIES.map((c) => {
+    const names = [c.ar, c.en].concat(COUNTRY_ALIASES[c.v] || []).map(normName);
+    const keys = new Set(names);
+    names.forEach((n) => { if (n.startsWith('ال')) keys.add(n.slice(2)); n.split(' ').forEach((w) => { if (w.length > 2) keys.add(w.startsWith('ال') ? w.slice(2) : w); }); });
+    return { c, names, keys: [...keys] };
+  });
+  function findCountries(q) {
+    const n = normName(q); if (!n) return [];
+    const nn = n.startsWith('ال') && n.length > 2 ? n.slice(2) : n;
+    const hits = COUNTRY_KEYS.filter((k) => k.keys.some((key) => key.startsWith(n) || key.startsWith(nn)));
+    const lang = state.lang;
+    const first = (k) => (normName(k.c[lang]).startsWith(n) || normName(k.c[lang]).replace(/^ال/, '').startsWith(nn) ? 0 : 1);
+    return hits.sort((a, b) => first(a) - first(b) || a.c[lang].localeCompare(b.c[lang], lang)).slice(0, 8).map((k) => k.c);
+  }
+  const exactCountry = (q) => { const n = normName(q); if (!n) return null; const k = COUNTRY_KEYS.find((x) => x.names.includes(n)); return k ? k.c : null; };
+  const countryName = (v) => (COUNTRY_BY_CODE[v] ? COUNTRY_BY_CODE[v][state.lang] || COUNTRY_BY_CODE[v].ar : String(v || ''));
   const OFFICE = window.INTAKE_OFFICE;
   const UI = window.INTAKE_UI;
   const DEMO = !!window.INTAKE_DEMO;
@@ -79,6 +100,19 @@
     del(k, s) { try { (s || localStorage).removeItem(k); } catch (e) { /* unavailable */ } },
   };
   function icon(svg) { const s = h('span', { class: 'ico', 'aria-hidden': 'true' }); s.innerHTML = svg; return s; }
+  const SAVE_SVG = '<svg viewBox="0 0 24 24" width="20" height="20"><path d="M5 4h11l3 3v13H5z M8 4v5h7V4 M8 20v-6h8v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+  function backupBox() {
+    const msg = h('p', { class: 'form-msg', role: 'status', hidden: true });
+    const fileIn = h('input', { type: 'file', accept: '.json,application/json,text/plain', hidden: true });
+    fileIn.addEventListener('change', () => { openBackup(fileIn.files && fileIn.files[0], msg); fileIn.value = ''; });
+    return h('details', { class: 'backup' },
+      h('summary', null, t('otherPhone')),
+      h('p', { class: 'intro' }, t('otherPhoneSteps')),
+      h('div', { class: 'backup-actions' },
+        h('button', { type: 'button', class: 'btn ghost small', onclick: () => saveBackup(msg) }, t('backupSave')),
+        h('button', { type: 'button', class: 'btn ghost small', onclick: () => fileIn.click() }, t('backupOpen')), fileIn),
+      msg);
+  }
   const UPLOAD_SVG = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // ---------- draft ----------
@@ -86,6 +120,14 @@
   function saveDraftNow() {
     clearTimeout(saveTimer); saveTimer = null;
     if (state.view === 'info' || state.view === 'send') store.set(DRAFT_KEY, { v: state.v, r: state.r, lang: state.lang, at: Date.now() });
+    showSaved();
+  }
+  function showSaved() {
+    const el = document.getElementById('save-status'); if (!el) return;
+    if (!storageWorks()) { el.textContent = t('noSave'); el.className = 'save-status bad'; return; }
+    const d = new Date();
+    el.textContent = t('savedNow', { t: pad2(d.getHours()) + ':' + pad2(d.getMinutes()) });
+    el.className = 'save-status good';
   }
   function saveDraftSoon() {
     clearTimeout(saveTimer);
@@ -240,6 +282,53 @@
         el = wrapField(full ? Object.assign({}, f, { w: Math.max(f.w || 6, 3) }) : f, key, group, true);
         break;
       }
+      case 'country': {
+        // type-to-search: typing "i" lists countries starting with i (Arabic or English names)
+        const listId = id + '-list';
+        const input = h('input', { id, type: 'text', role: 'combobox', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': listId,
+          autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', placeholder: t('countryPh'), 'aria-describedby': described, 'aria-invalid': invalid, dir: 'auto' });
+        input.value = countryName(scope[f.id]);
+        const list = h('ul', { id: listId, role: 'listbox', class: 'cbox-list', hidden: true });
+        let matches = []; let active = -1;
+        const close = () => { list.hidden = true; input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); active = -1; };
+        const choose = (c) => { input.value = c[state.lang] || c.ar; setVal(scope, f.id, key, c.v); close(); if (prefix) refreshItemTitle(input); };
+        const paint = () => {
+          const q = input.value.trim();
+          matches = q ? findCountries(q) : [];
+          list.replaceChildren(...(matches.length
+            ? matches.map((c, i) => h('li', { id: listId + '-' + i, role: 'option', class: 'cbox-opt' + (i === active ? ' active' : ''), 'aria-selected': i === active ? 'true' : 'false',
+              onmousedown: (e) => e.preventDefault(), onclick: () => choose(c) }, h('span', null, c[state.lang] || c.ar), state.lang === 'ar' && c.v !== 'SCHENGEN' ? h('span', { class: 'cbox-alt', dir: 'ltr' }, c.en) : null))
+            : (q ? [h('li', { class: 'cbox-none', role: 'presentation' }, t('countryNone'))] : [])));
+          list.hidden = !q; input.setAttribute('aria-expanded', String(!!q));
+          if (active >= 0) input.setAttribute('aria-activedescendant', listId + '-' + active); else input.removeAttribute('aria-activedescendant');
+        };
+        input.addEventListener('input', () => {
+          active = 0; paint(); if (!matches.length) active = -1;
+          const exact = exactCountry(input.value);
+          setVal(scope, f.id, key, exact ? exact.v : input.value.trim() ? input.value : '');
+          if (prefix) refreshItemTitle(input);
+        });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') { close(); return; }
+          if (list.hidden || !matches.length) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); active = (active + 1) % matches.length; paint(); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); active = (active - 1 + matches.length) % matches.length; paint(); }
+          else if (e.key === 'Enter' && (active >= 0 || matches.length === 1)) { e.preventDefault(); choose(matches[Math.max(active, 0)]); }
+        });
+        input.addEventListener('blur', () => setTimeout(() => {
+          if (list.hidden) return;
+          // leaving the box: if what was typed starts only one country name, take that country
+          const q = input.value.trim();
+          if (q && !COUNTRY_BY_CODE[scope[f.id]]) {
+            const n = normName(q); const nn = n.replace(/^ال/, '');
+            const starts = COUNTRIES.filter((c) => [c.ar, c.en].some((x) => { const m = normName(x); return m.startsWith(n) || m.replace(/^ال/, '').startsWith(nn); }));
+            if (starts.length === 1) { choose(starts[0]); return; }
+          }
+          close();
+        }, 150));
+        el = wrapField(f, key, h('div', { class: 'cbox' }, input, list));
+        break;
+      }
       default: {
         const type = { tel: 'tel', email: 'email' }[f.type] || 'text';
         const attrs = { id, type, 'aria-describedby': described, 'aria-invalid': invalid, dir: f.dir || 'auto', placeholder: f.ph || null };
@@ -268,6 +357,7 @@
       const sub = f.fields.find((x) => x.id === k);
       const val = item[k];
       if (isEmpty(val)) return '';
+      if (sub && sub.type === 'country') return countryName(val);
       return sub && sub.opts ? optLabel(sub.opts, val) : String(val);
     }).filter(Boolean);
     return parts.length ? parts.join(' · ') : tx(f.itemLabel) + ' ' + (i + 1);
@@ -407,6 +497,35 @@
     document.querySelectorAll('#steps .step-link').forEach((b, i) => b.classList.toggle('has-err', !!counts[i]));
   }
 
+  const BACKUP_APP = 'atlanticway-intake';
+  async function saveBackup(msg) {
+    saveDraftNow();
+    const d = new Date();
+    const name = 'Atlantic-Way-backup-' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '.json';
+    const blob = new Blob([JSON.stringify({ app: BACKUP_APP, version: 1, savedAt: d.toISOString(), lang: state.lang, v: state.v, r: state.r })], { type: 'application/json' });
+    try {
+      const file = new File([blob], name, { type: 'application/json' });
+      if (isMobile() && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+    } catch (e) { if (e && e.name === 'AbortError') return; }
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+  function openBackup(file, msg) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { msg.textContent = t('backupBad'); msg.className = 'form-msg bad'; msg.hidden = false; return; }
+    const rd = new FileReader();
+    rd.onload = () => {
+      let d = null; try { d = JSON.parse(rd.result); } catch (e) { d = null; }
+      if (!d || d.app !== BACKUP_APP || !d.v || typeof d.v !== 'object' || Array.isArray(d.v)) { msg.textContent = t('backupBad'); msg.className = 'form-msg bad'; msg.hidden = false; return; }
+      state.v = d.v; state.r = d.r && typeof d.r === 'object' ? d.r : {}; state.errors = {};
+      if (d.lang === 'en' || d.lang === 'ar') state.lang = d.lang;
+      state.flash = 'backupLoaded';
+      saveDraftNow(); render(false); window.scrollTo({ top: 0 });
+    };
+    rd.readAsText(file);
+  }
+
   function renderInfo(restored) {
     conds = [];
     if (observer) observer.disconnect();
@@ -417,6 +536,8 @@
     const banner = restored ? h('div', { class: 'banner-inline info' }, h('span', null, t('draftRestored')), h('button', {
       type: 'button', class: 'btn link', onclick: () => { store.del(DRAFT_KEY); state.v = {}; state.r = {}; state.errors = {}; renderInfo(false); window.scrollTo({ top: 0 }); },
     }, t('clearDraft'))) : null;
+    const flash = state.flash ? h('div', { class: 'banner-inline info', role: 'status' }, h('span', null, t(state.flash))) : null;
+    state.flash = null;
     const noSave = !storageWorks() ? h('div', { class: 'banner-inline warn', role: 'alert' }, h('span', null, t('noSave'))) : null;
     const inApp = IN_APP ? h('div', { class: 'banner-inline warn' }, h('span', null, t('inApp') + ' ' + (IS_ANDROID ? '' : t('iosHint'))),
       IS_ANDROID ? h('a', { class: 'btn link', href: 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end' }, t('openChrome')) : null) : null;
@@ -430,8 +551,11 @@
     const submitBtn = h('button', { type: 'submit', class: 'btn primary big', id: 'submit-btn' }, t(STATIC ? 'continueSend' : 'saveContinue'));
     const form = h('form', { id: 'info-form', novalidate: true },
       h('div', { class: 'page-head' }, h('p', { class: 'eyebrow' }, t('stepInfo')), h('p', { class: 'intro lead' }, t('formIntro'))),
-      noSave, inApp, banner, secs,
-      h('div', { class: 'submit-area' }, h('p', { id: 'form-msg', class: 'form-msg bad', role: 'alert', hidden: true }), submitBtn, h('p', { class: 'autosave' }, t('autosave'))));
+      noSave, inApp, flash, banner, backupBox(), secs,
+      h('div', { class: 'submit-area' }, h('p', { id: 'form-msg', class: 'form-msg bad', role: 'alert', hidden: true }), submitBtn, h('p', { class: 'autosave' }, t('autosave'))),
+      h('div', { class: 'savebar' },
+        h('button', { type: 'button', class: 'btn primary', id: 'save-btn', onclick: () => { saveDraftNow(); const b = $('save-btn'); b.classList.add('pulse'); setTimeout(() => b.classList.remove('pulse'), 600); } }, icon(SAVE_SVG), t('save')),
+        h('span', { id: 'save-status', class: 'save-status', role: 'status' }, t('notSavedYet'))));
     form.addEventListener('submit', (e) => { e.preventDefault(); submitInfo(); });
     $('main').replaceChildren(form);
     updateConds();
@@ -636,6 +760,7 @@
   }
   function fmtVal(f, val) {
     if (f.type === 'checkbox') return val ? '✓' : '';
+    if (f.type === 'country') return countryName(val);
     if (f.type === 'checks') return (Array.isArray(val) ? val : [val]).map((v) => optLabel(f.opts, v) || v).join(state.lang === 'ar' ? '، ' : ', ');
     if ((f.type === 'select' || f.type === 'radio') && f.opts) return optLabel(f.opts, val) || String(val);
     return String(val).trim();
