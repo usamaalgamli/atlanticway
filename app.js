@@ -28,6 +28,17 @@
   const UI = window.INTAKE_UI;
   const DEMO = !!window.INTAKE_DEMO;
   const STATIC = !!window.INTAKE_STATIC; // no server: answers are sent by WhatsApp or email
+  // accounts (Supabase): on when the page carries a config
+  const SBCFG = window.INTAKE_SUPABASE || null;
+  const ACCT = !!(STATIC && SBCFG && SBCFG.url && SBCFG.anonKey && window.supabase && window.supabase.createClient);
+  const sb = ACCT ? window.supabase.createClient(SBCFG.url, SBCFG.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } }) : null;
+  const BUCKET = 'client-files';
+  const MAX_ATTACH = 50 * 1024 * 1024;
+  let me = null; // { user, profile, admin }
+  let myFiles = [];
+  let authMode = 'signin';
+  let authEmail = '';
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const SEND_KEY = 'iq-intake-send';
   const URL_MAX = 7000;
   const MAX_FILE = 15 * 1024 * 1024;
@@ -116,17 +127,37 @@
   const UPLOAD_SVG = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 14v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
   // ---------- draft ----------
+  function draftKey() { return me ? DRAFT_KEY + ':' + me.user.id : DRAFT_KEY; }
   let saveTimer = null;
-  function saveDraftNow() {
+  function saveDraftNow(now) {
     clearTimeout(saveTimer); saveTimer = null;
-    if (state.view === 'info' || state.view === 'send') store.set(DRAFT_KEY, { v: state.v, r: state.r, lang: state.lang, at: Date.now() });
+    if (state.view === 'info' || state.view === 'send') {
+      store.set(draftKey(), { v: state.v, r: state.r, lang: state.lang, at: Date.now() });
+      if (ACCT && me) { if (now) cloudNow(); else cloudSoon(); }
+    }
     showSaved();
   }
-  function showSaved() {
+  let cloudTimer = null; let cloudBusy = false;
+  function cloudSoon() { if (!ACCT || !me) return; clearTimeout(cloudTimer); cloudTimer = setTimeout(() => cloudNow(), 1200); }
+  async function cloudNow(extra) {
+    if (!ACCT || !me) return true;
+    clearTimeout(cloudTimer); cloudTimer = null;
+    while (cloudBusy) await sleep(80);
+    cloudBusy = true;
+    const row = Object.assign({ user_id: me.user.id, answers: state.v, repeats: state.r, lang: state.lang, updated_at: new Date().toISOString() }, extra || {});
+    let ok = true;
+    try { const { error } = await sb.from('intake').upsert(row); if (error) throw error; } catch (e) { ok = false; }
+    cloudBusy = false;
+    showSaved(ok ? 'cloud' : 'fail');
+    return ok;
+  }
+  function showSaved(kind) {
     const el = document.getElementById('save-status'); if (!el) return;
-    if (!storageWorks()) { el.textContent = t('noSave'); el.className = 'save-status bad'; return; }
+    if (kind === 'fail') { el.textContent = t('saveFailed'); el.className = 'save-status bad'; return; }
+    if (ACCT && kind !== 'cloud') return;
+    if (!ACCT && !storageWorks()) { el.textContent = t('noSave'); el.className = 'save-status bad'; return; }
     const d = new Date();
-    el.textContent = t('savedNow', { t: pad2(d.getHours()) + ':' + pad2(d.getMinutes()) });
+    el.textContent = t(ACCT ? 'savedCloud' : 'savedNow', { t: pad2(d.getHours()) + ':' + pad2(d.getMinutes()) });
     el.className = 'save-status good';
   }
   function saveDraftSoon() {
@@ -145,7 +176,7 @@
   const IS_ANDROID = /Android/i.test(navigator.userAgent || '');
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch (e) { /* not supported */ }
   function loadDraft() {
-    const d = store.get(DRAFT_KEY);
+    const d = store.get(draftKey());
     if (d && (Object.keys(d.v || {}).length || Object.keys(d.r || {}).length)) {
       state.v = d.v || {}; state.r = d.r || {}; state.lang = d.lang === 'en' ? 'en' : 'ar';
       return true;
@@ -237,7 +268,7 @@
         break;
       }
       case 'textarea': {
-        const ta = h('textarea', { id, rows: 3, 'aria-describedby': described, 'aria-invalid': invalid, dir: f.dir || 'auto' });
+        const ta = h('textarea', { id, rows: f.rows || 3, 'aria-describedby': described, 'aria-invalid': invalid, dir: f.dir || 'auto' });
         ta.value = scope[f.id] || '';
         ta.addEventListener('input', () => setVal(scope, f.id, key, ta.value));
         el = wrapField(f, key, ta);
@@ -280,6 +311,10 @@
         }));
         const group = h('div', { class: 'datesel' + (full ? '' : ' two') }, mSel, dSel, ySel);
         el = wrapField(full ? Object.assign({}, f, { w: Math.max(f.w || 6, 3) }) : f, key, group, true);
+        break;
+      }
+      case 'attach': {
+        el = wrapField(f, key, attachBox(), true);
         break;
       }
       case 'country': {
@@ -479,6 +514,11 @@
     $('lang-btn').textContent = t('langBtn');
     $('lang-btn').setAttribute('lang', state.lang === 'ar' ? 'en' : 'ar');
     $('privacy').textContent = t(STATIC ? 'privacyStatic' : 'privacy');
+    const aa = $('acct-actions');
+    if (aa) aa.replaceChildren(...(ACCT && me && state.view !== 'deactivated' ? [
+      me.admin ? h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('admin') }, t('adminBtn')) : null,
+      h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('account') }, t('myAccount')),
+    ].filter(Boolean) : []));
     const cc = $('contact-cards');
     if (cc) cc.replaceChildren(...contactCards());
     const demo = $('demo-banner'); demo.hidden = !DEMO; demo.textContent = t('demo');
@@ -534,11 +574,12 @@
     $('steps').replaceChildren(h('p', { class: 'nav-step' }, t('stepInfo')), h('ol', null, SECTIONS.map(navButton)));
 
     const banner = restored ? h('div', { class: 'banner-inline info' }, h('span', null, t('draftRestored')), h('button', {
-      type: 'button', class: 'btn link', onclick: () => { store.del(DRAFT_KEY); state.v = {}; state.r = {}; state.errors = {}; renderInfo(false); window.scrollTo({ top: 0 }); },
+      type: 'button', class: 'btn link', onclick: () => { store.del(draftKey()); state.v = {}; state.r = {}; state.errors = {}; renderInfo(false); window.scrollTo({ top: 0 }); },
     }, t('clearDraft'))) : null;
     const flash = state.flash ? h('div', { class: 'banner-inline info', role: 'status' }, h('span', null, t(state.flash))) : null;
     state.flash = null;
-    const noSave = !storageWorks() ? h('div', { class: 'banner-inline warn', role: 'alert' }, h('span', null, t('noSave'))) : null;
+    const sentBanner = ACCT && state.submittedAt ? h('div', { class: 'banner-inline info' }, h('span', null, t('sentTitle'))) : null;
+    const noSave = !ACCT && !storageWorks() ? h('div', { class: 'banner-inline warn', role: 'alert' }, h('span', null, t('noSave'))) : null;
     const inApp = IN_APP ? h('div', { class: 'banner-inline warn' }, h('span', null, t('inApp') + ' ' + (IS_ANDROID ? '' : t('iosHint'))),
       IS_ANDROID ? h('a', { class: 'btn link', href: 'intent://' + location.host + location.pathname + '#Intent;scheme=https;package=com.android.chrome;end' }, t('openChrome')) : null) : null;
 
@@ -548,14 +589,14 @@
         h('div', null, h('h2', { id: 'h-' + s.id, tabindex: '-1' }, tx(s.title)), s.intro ? h('p', { class: 'intro' }, tx(s.intro)) : null)),
       h('div', { class: 'grid' }, s.fields.map((f) => renderField(f, state.v, '')))));
 
-    const submitBtn = h('button', { type: 'submit', class: 'btn primary big', id: 'submit-btn' }, t(STATIC ? 'continueSend' : 'saveContinue'));
+    const submitBtn = h('button', { type: 'submit', class: 'btn primary big', id: 'submit-btn' }, t(ACCT ? 'submitAcct' : STATIC ? 'continueSend' : 'saveContinue'));
     const form = h('form', { id: 'info-form', novalidate: true },
       h('div', { class: 'page-head' }, h('p', { class: 'eyebrow' }, t('stepInfo')), h('p', { class: 'intro lead' }, t('formIntro'))),
-      noSave, inApp, flash, banner, backupBox(), secs,
-      h('div', { class: 'submit-area' }, h('p', { id: 'form-msg', class: 'form-msg bad', role: 'alert', hidden: true }), submitBtn, h('p', { class: 'autosave' }, t('autosave'))),
+      noSave, inApp, flash, sentBanner, ACCT ? null : banner, ACCT ? null : backupBox(), secs,
+      h('div', { class: 'submit-area' }, h('p', { id: 'form-msg', class: 'form-msg bad', role: 'alert', hidden: true }), submitBtn, h('p', { class: 'autosave' }, t(ACCT ? 'autosaveAcct' : 'autosave'))),
       h('div', { class: 'savebar' },
-        h('button', { type: 'button', class: 'btn primary', id: 'save-btn', onclick: () => { saveDraftNow(); const b = $('save-btn'); b.classList.add('pulse'); setTimeout(() => b.classList.remove('pulse'), 600); } }, icon(SAVE_SVG), t('save')),
-        h('span', { id: 'save-status', class: 'save-status', role: 'status' }, t('notSavedYet'))));
+        h('button', { type: 'button', class: 'btn primary', id: 'save-btn', onclick: () => { saveDraftNow(true); const b = $('save-btn'); b.classList.add('pulse'); setTimeout(() => b.classList.remove('pulse'), 600); } }, icon(SAVE_SVG), t('save')),
+        h('span', { id: 'save-status', class: 'save-status', role: 'status' }, ACCT ? '' : t('notSavedYet'))));
     form.addEventListener('submit', (e) => { e.preventDefault(); submitInfo(); });
     $('main').replaceChildren(form);
     updateConds();
@@ -587,8 +628,20 @@
       if (bad) { bad.scrollIntoView({ block: 'center' }); bad.focus({ preventScroll: true }); }
       return;
     }
+    if (ACCT) {
+      const btn = $('submit-btn'); const m = $('form-msg');
+      if (!state.ref) state.ref = newRef();
+      btn.disabled = true; btn.textContent = t('working');
+      const when = new Date().toISOString();
+      const ok = await cloudNow({ ref: state.ref, submitted_at: when });
+      btn.disabled = false; btn.textContent = t('submitAcct');
+      if (!ok) { m.textContent = t('errNet'); m.hidden = false; return; }
+      state.submittedAt = when;
+      state.view = 'send'; render(); window.scrollTo({ top: 0 });
+      return;
+    }
     if (STATIC) {
-      store.set(DRAFT_KEY, { lang: state.lang, v: state.v, r: state.r });
+      store.set(draftKey(), { lang: state.lang, v: state.v, r: state.r });
       const prev = store.get(SEND_KEY, sessionStorage) || store.get(SEND_KEY);
       state.ref = (prev && prev.ref) || newRef();
       store.set(SEND_KEY, { ref: state.ref }, sessionStorage);
@@ -609,7 +662,7 @@
         res = await r.json().catch(() => null);
         if (!r.ok || !res || !res.ok) throw new Error(res && res.error || 'fail');
       }
-      store.del(DRAFT_KEY);
+      store.del(draftKey());
       state.ref = res.ref; state.token = res.token; state.uploaded = []; state.pending = {};
       store.set('iq-intake-session', { ref: state.ref, token: state.token }, sessionStorage);
       if (!DEMO) { try { history.replaceState(null, '', '#u-' + state.ref + '-' + state.token); } catch (e) { /* ignore */ } }
@@ -765,13 +818,14 @@
     if ((f.type === 'select' || f.type === 'radio') && f.opts) return optLabel(f.opts, val) || String(val);
     return String(val).trim();
   }
-  function answerLines(fields, scope, out) {
+  function answerLines(fields, scope, out, R) {
+    R = R || state.r;
     for (const f of fields) {
       if (f.show && !test(scope, f.show)) continue;
-      if (['heading', 'note', 'file'].includes(f.type)) continue;
+      if (['heading', 'note', 'file', 'attach'].includes(f.type)) continue;
       if (f.type === 'repeat') {
-        (state.r[f.id] || []).forEach((item, i) => {
-          const sub = []; answerLines(f.fields, item, sub);
+        (R[f.id] || []).forEach((item, i) => {
+          const sub = []; answerLines(f.fields, item, sub, R);
           if (sub.length) { out.push('— ' + (f.label ? tx(f.label) + ': ' : '') + itemTitle(f, item, i) + ' —'); out.push(...sub); }
         });
         continue;
@@ -824,6 +878,7 @@
   function renderSend() {
     if (observer) observer.disconnect();
     $('steps').hidden = true;
+    if (ACCT) { renderSentAcct(); return; }
     const text = buildText();
     const msg = h('p', { id: 'send-msg', class: 'form-msg good', role: 'status', hidden: true });
     const say = (k) => { msg.textContent = t(k); msg.hidden = false; };
@@ -840,7 +895,7 @@
     const clear = h('button', { type: 'button', class: 'btn link danger' }, t('clearMine'));
     clear.addEventListener('click', () => {
       if (!clear.dataset.armed) { clear.dataset.armed = '1'; clear.textContent = t('clearConfirm'); return; }
-      store.del(DRAFT_KEY); store.del(SEND_KEY, sessionStorage); store.del(SEND_KEY);
+      store.del(draftKey()); store.del(SEND_KEY, sessionStorage); store.del(SEND_KEY);
       state.v = {}; state.r = {}; state.errors = {}; state.ref = null;
       $('main').replaceChildren(h('section', { class: 'done' }, h('h2', { tabindex: '-1', id: 'done-title' }, t('cleared')),
         h('button', { type: 'button', class: 'btn primary', onclick: () => { state.view = 'info'; render(false); window.scrollTo({ top: 0 }); } }, t('startNew'))));
@@ -877,15 +932,417 @@
 
   function render(restored) {
     renderChrome();
-    document.querySelector('.shell').classList.toggle('finished', state.view === 'done' || state.view === 'send');
-    if (state.view === 'info') renderInfo(restored);
+    document.querySelector('.shell').classList.toggle('finished', ['done', 'send', 'auth', 'account', 'deactivated', 'loading'].includes(state.view));
+    document.querySelector('.shell').classList.toggle('wide', ['admin', 'admin-client'].includes(state.view));
+    if (state.view === 'auth') renderAuth();
+    else if (state.view === 'account') renderAccount();
+    else if (state.view === 'deactivated') renderDeactivated();
+    else if (state.view === 'admin') renderAdmin();
+    else if (state.view === 'admin-client') renderAdminClient(state.adminUid);
+    else if (state.view === 'loading') renderLoading();
+    else if (state.view === 'info') renderInfo(restored);
     else if (state.view === 'send') renderSend();
     else if (state.view === 'docs') renderDocs();
     else renderDone();
   }
 
+  // ---------- accounts (Supabase) ----------
+  function go(view) {
+    if (state.view === 'info' || state.view === 'send') saveDraftNow(true);
+    state.view = view; render(false); window.scrollTo({ top: 0 });
+  }
+  function renderLoading(text) {
+    $('steps').hidden = true;
+    $('main').replaceChildren(h('p', { class: 'loading', role: 'status' }, text || t('loadingL')));
+  }
+  function authErr(e) {
+    const m = String((e && (e.message || e.error_description || e.msg)) || '').toLowerCase() + ' ' + String((e && (e.code || e.status)) || '').toLowerCase();
+    if (/invalid login|invalid_credentials|invalid_grant/.test(m)) return 'errBadLogin';
+    if (/not confirmed|email_not_confirmed/.test(m)) return 'errNotConfirmed';
+    if (/already registered|already been registered|user_already_exists|email_exists/.test(m)) return 'errExists';
+    if (/weak_password|password should|at least/.test(m)) return 'errWeakPw';
+    if (/rate|too many|429/.test(m)) return 'errRate';
+    if (/fetch|network|load failed|timeout/.test(m)) return 'errNet';
+    return 'errGeneric';
+  }
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const siteUrl = () => location.origin + location.pathname;
+
+  async function bootAccount() {
+    const pref = store.get('iq-lang'); if (pref === 'en' || pref === 'ar') state.lang = pref;
+    const recovery = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
+    state.view = 'loading'; render();
+    sb.auth.onAuthStateChange((ev) => {
+      if (ev === 'PASSWORD_RECOVERY') { authMode = 'newpw'; state.view = 'auth'; render(); }
+    });
+    let session = null;
+    try { const r = await sb.auth.getSession(); session = r.data && r.data.session; } catch (e) { session = null; }
+    if (recovery) { authMode = 'newpw'; state.view = 'auth'; render(); return; }
+    if (session && session.user) { await afterSignIn(session.user); return; }
+    authMode = /signup/.test(location.hash) ? 'signup' : 'signin';
+    state.view = 'auth'; render();
+  }
+
+  async function afterSignIn(user) {
+    me = { user, profile: null, admin: false };
+    state.view = 'loading'; render();
+    try {
+      let r = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle();
+      if (r.error) throw r.error;
+      let prof = r.data;
+      if (!prof) {
+        r = await sb.from('profiles').upsert({ id: user.id, email: user.email }).select().maybeSingle();
+        prof = r.data || { id: user.id, email: user.email, status: 'active' };
+      }
+      me.profile = prof;
+      const a = await sb.from('admins').select('user_id').eq('user_id', user.id).maybeSingle();
+      me.admin = !!(a && a.data);
+      if (prof.status === 'deactivated') { state.view = 'deactivated'; render(); return; }
+      const ir = await sb.from('intake').select('*').eq('user_id', user.id).maybeSingle();
+      if (ir.error) throw ir.error;
+      const row = ir.data;
+      const local = store.get(draftKey());
+      const cloudAt = row && row.updated_at ? Date.parse(row.updated_at) : 0;
+      const localAt = (local && local.at) || 0;
+      let push = false;
+      if (local && localAt > cloudAt && Object.keys(local.v || {}).length) { state.v = local.v; state.r = local.r || {}; if (local.lang) state.lang = local.lang; push = true; }
+      else if (row) { state.v = row.answers || {}; state.r = row.repeats || {}; if (row.lang === 'en' || row.lang === 'ar') state.lang = row.lang; }
+      else {
+        // answers typed on this phone before accounts existed go into the new account
+        const anon = store.get(DRAFT_KEY);
+        if (anon && Object.keys(anon.v || {}).length) { state.v = anon.v; state.r = anon.r || {}; store.del(DRAFT_KEY); push = true; }
+        else { state.v = {}; state.r = {}; }
+      }
+      state.errors = {};
+      state.ref = (row && row.ref) || null;
+      state.submittedAt = (row && row.submitted_at) || null;
+      await loadMyFiles();
+      state.view = location.hash === '#admin' && me.admin ? 'admin' : 'info';
+      render(false);
+      if (push) cloudNow();
+    } catch (e) {
+      $('steps').hidden = true;
+      const retry = h('button', { type: 'button', class: 'btn primary', onclick: () => afterSignIn(user) }, t('errGeneric').replace(/\.$/, ''));
+      $('main').replaceChildren(h('div', { class: 'auth' }, h('p', { class: 'form-msg bad', role: 'alert' }, t(authErr(e) === 'errNet' ? 'errNet' : 'errGeneric')), retry,
+        h('button', { type: 'button', class: 'btn link', onclick: () => signOutNow() }, t('signOut'))));
+    }
+  }
+
+  function renderAuth() {
+    if (observer) observer.disconnect();
+    $('steps').hidden = true;
+    const msg = h('p', { class: 'form-msg bad', role: 'alert', hidden: true });
+    const say = (k, good, vars) => { msg.textContent = t(k, vars); msg.className = 'form-msg ' + (good ? 'good' : 'bad'); msg.hidden = false; };
+    const inp = (id, label, type, extra) => h('div', { class: 'field' }, h('label', { class: 'lbl', for: id }, label),
+      extra && extra.hint ? h('p', { class: 'help' }, extra.hint) : null,
+      h('input', Object.assign({ id, type, dir: 'ltr' }, extra && extra.attrs)));
+    const link = (k, mode) => h('button', { type: 'button', class: 'btn link', onclick: () => { authMode = mode; render(false); } }, t(k));
+    const busy = (btn, on, k) => { btn.disabled = on; btn.textContent = on ? t('working') : t(k); };
+    let title = 'signInTitle'; let body = [];
+    const flash = state.flash ? h('div', { class: 'banner-inline info', role: 'status' }, h('span', null, t(state.flash))) : null;
+    state.flash = null;
+
+    if (authMode === 'signin' || authMode === 'signup') {
+      const up = authMode === 'signup';
+      title = up ? 'signUpTitle' : 'signInTitle';
+      const btn = h('button', { type: 'submit', class: 'btn primary big' }, t(up ? 'signUpBtn' : 'signInBtn'));
+      const form = h('form', { novalidate: true, class: 'auth-form' },
+        inp('a-email', t('emailL'), 'email', { attrs: { autocomplete: up ? 'email' : 'username', inputmode: 'email', value: authEmail } }),
+        inp('a-pw', t('passwordL'), 'password', { hint: up ? t('pwHint') : null, attrs: { autocomplete: up ? 'new-password' : 'current-password', minlength: up ? '8' : null } }),
+        up ? inp('a-pw2', t('password2L'), 'password', { attrs: { autocomplete: 'new-password' } }) : null,
+        msg, btn);
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = $('a-email').value.trim().toLowerCase(); const pw = $('a-pw').value;
+        authEmail = email;
+        if (!EMAIL_RE.test(email)) { say('errEmail'); return; }
+        if (up && pw.length < 8) { say('errWeakPw'); return; }
+        if (up && pw !== $('a-pw2').value) { say('errPwMismatch'); return; }
+        if (!pw) { say('errBadLogin'); return; }
+        busy(btn, true, up ? 'signUpBtn' : 'signInBtn');
+        try {
+          if (up) {
+            const { data, error } = await sb.auth.signUp({ email, password: pw, options: { emailRedirectTo: siteUrl() } });
+            if (error) throw error;
+            if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) { busy(btn, false, 'signUpBtn'); say('errExists'); return; }
+            if (data.session && data.user) { await afterSignIn(data.user); return; }
+            authMode = 'check'; render(false); return;
+          }
+          const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+          if (error) throw error;
+          await afterSignIn(data.user);
+        } catch (err) { busy(btn, false, up ? 'signUpBtn' : 'signInBtn'); say(authErr(err)); }
+      });
+      body = [form, h('div', { class: 'auth-links' }, up ? link('haveAccount', 'signin') : link('noAccount', 'signup'), up ? null : link('forgot', 'forgot'))];
+    } else if (authMode === 'forgot') {
+      title = 'forgotTitle';
+      const btn = h('button', { type: 'submit', class: 'btn primary big' }, t('sendLink'));
+      const form = h('form', { novalidate: true, class: 'auth-form' }, h('p', { class: 'intro' }, t('forgotIntro')),
+        inp('a-email', t('emailL'), 'email', { attrs: { autocomplete: 'email', inputmode: 'email', value: authEmail } }), msg, btn);
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = $('a-email').value.trim().toLowerCase(); authEmail = email;
+        if (!EMAIL_RE.test(email)) { say('errEmail'); return; }
+        busy(btn, true, 'sendLink');
+        try { const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: siteUrl() }); if (error) throw error; authMode = 'sentlink'; render(false); }
+        catch (err) { busy(btn, false, 'sendLink'); say(authErr(err)); }
+      });
+      body = [form, h('div', { class: 'auth-links' }, link('backToSignIn', 'signin'))];
+    } else if (authMode === 'newpw') {
+      title = 'newPwTitle';
+      const btn = h('button', { type: 'submit', class: 'btn primary big' }, t('setPwBtn'));
+      const form = h('form', { novalidate: true, class: 'auth-form' },
+        inp('a-pw', t('passwordL'), 'password', { hint: t('pwHint'), attrs: { autocomplete: 'new-password' } }),
+        inp('a-pw2', t('password2L'), 'password', { attrs: { autocomplete: 'new-password' } }), msg, btn);
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const pw = $('a-pw').value;
+        if (pw.length < 8) { say('errWeakPw'); return; }
+        if (pw !== $('a-pw2').value) { say('errPwMismatch'); return; }
+        busy(btn, true, 'setPwBtn');
+        try {
+          const { data, error } = await sb.auth.updateUser({ password: pw }); if (error) throw error;
+          history.replaceState(null, '', siteUrl());
+          state.flash = 'pwChanged'; await afterSignIn(data.user);
+        } catch (err) { busy(btn, false, 'setPwBtn'); say(authErr(err)); }
+      });
+      body = [form];
+    } else if (authMode === 'check') {
+      title = 'signUpTitle';
+      body = [h('p', { class: 'form-msg good', role: 'status' }, t('checkEmail', { email: authEmail })), h('div', { class: 'auth-links' }, link('backToSignIn', 'signin'))];
+    } else if (authMode === 'sentlink') {
+      title = 'forgotTitle';
+      body = [h('p', { class: 'form-msg good', role: 'status' }, t('linkSent')), h('div', { class: 'auth-links' }, link('backToSignIn', 'signin'))];
+    }
+    $('main').replaceChildren(h('section', { class: 'auth' },
+      h('h2', { id: 'auth-title', tabindex: '-1' }, t(title)),
+      authMode === 'signin' || authMode === 'signup' ? h('p', { class: 'intro' }, t('authIntro')) : null,
+      flash, ...body));
+    const first = document.querySelector('.auth input'); if (first && !first.value) first.focus({ preventScroll: true });
+  }
+
+  async function signOutNow(flashKey) {
+    try { await cloudNow(); } catch (e) { /* keep going */ }
+    if (me) store.del(draftKey());
+    try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* already out */ }
+    me = null; myFiles = []; state.v = {}; state.r = {}; state.errors = {}; state.ref = null; state.submittedAt = null;
+    authMode = 'signin'; state.flash = flashKey || null; state.view = 'auth'; render(false); window.scrollTo({ top: 0 });
+  }
+
+  function twoStep(label, run) {
+    const b = h('button', { type: 'button', class: 'btn danger' }, label);
+    b.addEventListener('click', async () => {
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = t('confirmAgain'); setTimeout(() => { if (b.isConnected && !b.disabled) { delete b.dataset.armed; b.textContent = label; } }, 6000); return; }
+      b.disabled = true; b.textContent = t('working'); await run(b, label);
+    });
+    return b;
+  }
+
+  async function deleteAccount(msg, btn, label) {
+    try {
+      const paths = new Set(myFiles.map((f) => f.path));
+      const ls = await sb.storage.from(BUCKET).list(me.user.id, { limit: 1000 });
+      (ls.data || []).forEach((o) => paths.add(me.user.id + '/' + o.name));
+      const all = [...paths];
+      for (let i = 0; i < all.length; i += 100) { const rm = await sb.storage.from(BUCKET).remove(all.slice(i, i + 100)); if (rm.error) throw rm.error; }
+      const { error } = await sb.rpc('delete_my_account'); if (error) throw error;
+      await signOutNow('deletedTitle');
+    } catch (e) {
+      btn.disabled = false; delete btn.dataset.armed; btn.textContent = label;
+      msg.textContent = t(authErr(e)); msg.className = 'form-msg bad'; msg.hidden = false;
+    }
+  }
+  async function setStatus(status) {
+    const { error } = await sb.from('profiles').update({ status, updated_at: new Date().toISOString() }).eq('id', me.user.id);
+    if (error) throw error;
+    me.profile.status = status;
+  }
+
+  function renderAccount() {
+    if (observer) observer.disconnect();
+    $('steps').hidden = true;
+    const msg = h('p', { class: 'form-msg', role: 'status', hidden: true });
+    const deact = twoStep(t('deactivate'), async (b, label) => {
+      try { await setStatus('deactivated'); await signOutNow('deactivatedDone'); }
+      catch (e) { b.disabled = false; delete b.dataset.armed; b.textContent = label; msg.textContent = t(authErr(e)); msg.className = 'form-msg bad'; msg.hidden = false; }
+    });
+    const del = twoStep(t('deleteAcct'), (b, label) => deleteAccount(msg, b, label));
+    $('main').replaceChildren(h('section', { class: 'account' },
+      h('h2', { id: 'acct-title', tabindex: '-1' }, t('myAccount')),
+      h('p', { class: 'intro' }, h('bdi', null, t('signedInAs', { email: me.user.email }))),
+      h('div', { class: 'acct-actions' },
+        h('button', { type: 'button', class: 'btn primary', onclick: () => go('info') }, t('backToForm')),
+        h('button', { type: 'button', class: 'btn ghost', onclick: () => signOutNow() }, t('signOut'))),
+      h('div', { class: 'danger-zone' },
+        h('div', null, deact, h('p', { class: 'help' }, t('deactivateNote'))),
+        h('div', null, del, h('p', { class: 'help' }, t('deleteNote')))),
+      msg));
+    $('acct-title').focus({ preventScroll: true });
+  }
+
+  function renderDeactivated() {
+    $('steps').hidden = true;
+    const msg = h('p', { class: 'form-msg', role: 'status', hidden: true });
+    const react = h('button', { type: 'button', class: 'btn primary' }, t('reactivate'));
+    react.addEventListener('click', async () => {
+      react.disabled = true; react.textContent = t('working');
+      try { await setStatus('active'); await afterSignIn(me.user); }
+      catch (e) { react.disabled = false; react.textContent = t('reactivate'); msg.textContent = t(authErr(e)); msg.className = 'form-msg bad'; msg.hidden = false; }
+    });
+    const del = twoStep(t('deleteAcct'), async (b, label) => { await loadMyFiles(); return deleteAccount(msg, b, label); });
+    $('main').replaceChildren(h('section', { class: 'account' },
+      h('h2', null, t('deactivatedTitle')), h('p', { class: 'intro' }, t('deactivatedNote')),
+      h('div', { class: 'acct-actions' }, react, h('button', { type: 'button', class: 'btn ghost', onclick: () => signOutNow() }, t('signOut'))),
+      h('div', { class: 'danger-zone' }, h('div', null, del, h('p', { class: 'help' }, t('deleteNote')))), msg));
+  }
+
+  // ----- attachments -----
+  async function loadMyFiles() {
+    if (!ACCT || !me) { myFiles = []; return; }
+    const { data } = await sb.from('files').select('*').eq('user_id', me.user.id).order('created_at', { ascending: false });
+    myFiles = data || [];
+  }
+  const fmtBytes = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
+  async function openStored(path) {
+    const w = window.open('', '_blank');
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 600);
+    if (error || !data) { if (w) w.close(); return; }
+    if (w) w.location.href = data.signedUrl; else location.href = data.signedUrl;
+  }
+  async function uploadOne(file) {
+    const safe = ((file.name || 'file').normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-80)) || 'file';
+    const path = me.user.id + '/' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '-' + safe;
+    try {
+      const up = await sb.storage.from(BUCKET).upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
+      if (up.error) throw up.error;
+      const ins = await sb.from('files').insert({ user_id: me.user.id, path, name: file.name || safe, mime: file.type || null, size: file.size }).select().single();
+      if (ins.error) { await sb.storage.from(BUCKET).remove([path]); throw ins.error; }
+      myFiles.unshift(ins.data);
+      return true;
+    } catch (e) { return false; }
+  }
+  function paintAttach() { document.querySelectorAll('.attach').forEach((b) => b._paint && b._paint()); }
+  function fileRow(f) {
+    const del = h('button', { type: 'button', class: 'btn link danger' }, t('removeFile'));
+    del.addEventListener('click', async () => {
+      if (!del.dataset.armed) { del.dataset.armed = '1'; del.textContent = t('confirmAgain'); return; }
+      del.disabled = true;
+      const rm = await sb.storage.from(BUCKET).remove([f.path]);
+      if (!rm.error) { await sb.from('files').delete().eq('id', f.id); myFiles = myFiles.filter((x) => x.id !== f.id); }
+      paintAttach();
+    });
+    return h('li', null, h('span', { class: 'fname' }, h('bdi', null, f.name)), h('span', { class: 'fsize', dir: 'ltr' }, fmtBytes(f.size)),
+      h('button', { type: 'button', class: 'btn link', onclick: () => openStored(f.path) }, t('openFile')), del);
+  }
+  function attachBox() {
+    if (!ACCT || !me) return h('p', { class: 'help' }, t('attachNoAcct'));
+    const list = h('ul', { class: 'files attach-list' });
+    const msg = h('p', { class: 'form-msg', role: 'status', hidden: true });
+    const input = h('input', { type: 'file', multiple: true, hidden: true });
+    const btn = h('button', { type: 'button', class: 'btn primary' }, icon(UPLOAD_SVG), t('attachBtn'));
+    btn.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const files = Array.from(input.files || []); input.value = '';
+      if (!files.length) return;
+      const errs = []; btn.disabled = true;
+      for (let i = 0; i < files.length; i++) {
+        msg.hidden = false; msg.className = 'form-msg'; msg.textContent = t('uploading', { i: i + 1, n: files.length });
+        if (files[i].size > MAX_ATTACH) { errs.push(t('tooBig', { name: files[i].name })); continue; }
+        if (!(await uploadOne(files[i]))) errs.push(t('uploadFail', { name: files[i].name }));
+        paintAttach();
+      }
+      btn.disabled = false;
+      msg.className = errs.length ? 'form-msg bad' : 'form-msg good';
+      msg.textContent = errs.length ? errs.join(' ') : t('uploadedOk', { n: files.length });
+    });
+    const box = h('div', { class: 'attach' }, h('p', { class: 'help' }, t('attachHelp')), h('div', { class: 'attach-actions' }, btn, input), msg, list);
+    box._paint = () => list.replaceChildren(...(myFiles.length ? myFiles.map(fileRow) : [h('li', { class: 'empty' }, t('noFiles'))]));
+    box._paint();
+    return box;
+  }
+
+  // ----- after sending (account mode) -----
+  function renderSentAcct() {
+    const wa = h('a', { class: 'btn wa', href: 'https://wa.me/' + OFFICE.wa + '?text=' + encodeURIComponent(t('waSent', { ref: state.ref || '' })), target: '_blank', rel: 'noopener' }, icon(WA_SVG), t('sendWa'));
+    const em = h('a', { class: 'btn ghost', href: 'mailto:' + OFFICE.email + '?subject=' + encodeURIComponent(t('emailSubject', { ref: state.ref || '' })) + '&body=' + encodeURIComponent(t('waSent', { ref: state.ref || '' })) }, icon(MAIL_SVG), t('sendEmail'));
+    $('main').replaceChildren(h('div', { class: 'send-page' },
+      h('div', { class: 'page-head' }, h('h2', { id: 'send-title', tabindex: '-1' }, t('sentTitle')), h('p', { class: 'intro' }, t('sentIntro'))),
+      state.ref ? h('div', { class: 'refbox' }, h('div', null, h('p', { class: 'eyebrow' }, t('refLabel')), h('p', { class: 'ref', dir: 'ltr' }, state.ref))) : null,
+      h('section', { class: 'docs-list', 'aria-labelledby': 'docs-up-title' },
+        h('h3', { id: 'docs-up-title' }, t('docsUploadTitle')),
+        h('p', { class: 'intro' }, t('docsUploadIntro')),
+        h('p', { class: 'intro lead tip' }, t('docsTip')),
+        attachBox(),
+        h('div', { class: 'doc-groups' }, DOCS.map((g) => h('div', { class: 'doc-group' }, h('h4', null, tx(g.title)), h('ul', null, g.fields.map((f) => h('li', null, tx(f.label)))))))),
+      h('p', { class: 'intro notify' }, t('alsoNotify')),
+      h('div', { class: 'send-extra' }, wa, em),
+      h('div', { class: 'send-foot' }, h('button', { type: 'button', class: 'btn link', onclick: () => go('info') }, t('editAnswers')))));
+    $('send-title').focus({ preventScroll: true });
+  }
+
+  // ----- lawyer dashboard -----
+  const clientName = (v, email) => (v && (v.fullNameAr || v.fullNameEn)) || email || '—';
+  const fmtWhen = (iso) => { if (!iso) return ''; const d = new Date(iso); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+  let adminQuery = '';
+  async function renderAdmin() {
+    if (observer) observer.disconnect();
+    $('steps').hidden = true;
+    if (!me || !me.admin) { go('info'); return; }
+    renderLoading();
+    const [pr, ir, fr] = await Promise.all([sb.from('profiles').select('*'), sb.from('intake').select('*'), sb.from('files').select('user_id')]);
+    if (pr.error || ir.error) { $('main').replaceChildren(h('p', { class: 'form-msg bad' }, t('errNet'))); return; }
+    const intake = Object.fromEntries((ir.data || []).map((x) => [x.user_id, x]));
+    const nfiles = {}; (fr.data || []).forEach((x) => { nfiles[x.user_id] = (nfiles[x.user_id] || 0) + 1; });
+    const rows = (pr.data || []).map((p) => {
+      const it = intake[p.id] || {}; const v = it.answers || {};
+      return { id: p.id, email: p.email, status: p.status, name: clientName(v, p.email), phone: v.phone || '', ref: it.ref || '', submitted: it.submitted_at, updated: it.updated_at || p.created_at, files: nfiles[p.id] || 0 };
+    }).sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
+    const search = h('input', { type: 'search', class: 'admin-search', placeholder: t('adminSearch'), value: adminQuery, dir: 'auto' });
+    const list = h('div', { class: 'client-list' });
+    const paint = () => {
+      const q = normName(search.value); adminQuery = search.value;
+      const shown = rows.filter((r) => !q || normName([r.name, r.email, r.phone, r.ref].join(' ')).includes(q));
+      list.replaceChildren(...(shown.length ? shown.map((r) => {
+        const badge = r.status === 'deactivated' ? ['off', 'stDeactivated'] : r.submitted ? (Date.parse(r.updated) > Date.parse(r.submitted) + 60000 ? ['upd', 'stUpdatedAfter'] : ['ok', 'stSubmitted']) : ['draft', 'stDraft'];
+        return h('button', { type: 'button', class: 'client', onclick: () => { state.adminUid = r.id; go('admin-client'); } },
+          h('span', { class: 'cname' }, h('bdi', null, r.name)),
+          h('span', { class: 'badge ' + badge[0] }, t(badge[1])),
+          h('span', { class: 'cmeta', dir: 'ltr' }, [r.email, r.phone, r.ref].filter(Boolean).join(' · ')),
+          h('span', { class: 'cmeta' }, t('updatedL') + ': ', h('bdi', { dir: 'ltr' }, fmtWhen(r.updated)), ' · ' + t('filesL') + ': ' + r.files));
+      }) : [h('p', { class: 'help' }, t('noClients'))]));
+    };
+    search.addEventListener('input', paint);
+    $('main').replaceChildren(h('section', { class: 'admin' }, h('h2', { id: 'admin-title', tabindex: '-1' }, t('adminTitle') + ' (' + rows.length + ')'), search, list));
+    paint();
+  }
+  async function renderAdminClient(uid) {
+    if (observer) observer.disconnect();
+    $('steps').hidden = true;
+    if (!me || !me.admin || !uid) { go('admin'); return; }
+    renderLoading();
+    const [pr, ir, fr] = await Promise.all([
+      sb.from('profiles').select('*').eq('id', uid).maybeSingle(),
+      sb.from('intake').select('*').eq('user_id', uid).maybeSingle(),
+      sb.from('files').select('*').eq('user_id', uid).order('created_at', { ascending: false }),
+    ]);
+    const p = pr.data || {}; const it = ir.data || {}; const v = it.answers || {}; const R = it.repeats || {};
+    const secs = SECTIONS.map((s) => { const lines = []; answerLines(s.fields, v, lines, R); return lines.length ? h('section', { class: 'ans-sec' }, h('h3', null, tx(s.title)), h('ul', null, lines.map((l) => h('li', null, h('bdi', null, l))))) : null; }).filter(Boolean);
+    const files = fr.data || [];
+    $('main').replaceChildren(h('section', { class: 'admin client-view' },
+      h('div', { class: 'acct-actions no-print' }, h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('admin') }, t('backL')), h('button', { type: 'button', class: 'btn ghost small', onclick: () => window.print() }, t('printL'))),
+      h('h2', { tabindex: '-1', id: 'client-title' }, h('bdi', null, clientName(v, p.email))),
+      h('p', { class: 'cmeta', dir: 'ltr' }, [p.email, v.phone, it.ref].filter(Boolean).join(' · ')),
+      h('p', { class: 'cmeta' }, (p.status === 'deactivated' ? t('stDeactivated') + ' · ' : '') + (it.submitted_at ? t('stSubmitted') + ': ' + fmtWhen(it.submitted_at) + ' · ' : t('stDraft') + ' · ') + t('updatedL') + ': ' + fmtWhen(it.updated_at)),
+      v.notes ? h('section', { class: 'ans-sec notes' }, h('h3', null, t('notesL')), h('p', { class: 'prewrap', dir: 'auto' }, v.notes)) : null,
+      h('section', { class: 'ans-sec' }, h('h3', null, t('filesL') + ' (' + files.length + ')'),
+        files.length ? h('ul', { class: 'files' }, files.map((f) => h('li', null, h('span', { class: 'fname' }, h('bdi', null, f.name)), h('span', { class: 'fsize', dir: 'ltr' }, fmtBytes(f.size) + ' · ' + fmtWhen(f.created_at)),
+          h('button', { type: 'button', class: 'btn link', onclick: () => openStored(f.path) }, t('openFile'))))) : h('p', { class: 'help' }, t('noFiles'))),
+      h('h3', { class: 'ans-head' }, t('answersL')), ...secs));
+  }
+
   // ---------- boot ----------
   async function boot() {
+    if (ACCT) { await bootAccount(); bindLang(); return; }
     const m = STATIC ? null : LINK_RE.exec(location.hash || '');
     const sess = STATIC ? null : store.get('iq-intake-session', sessionStorage);
     const sent = STATIC ? store.get(SEND_KEY, sessionStorage) : null;
@@ -893,7 +1350,7 @@
       state.ref = sent.ref; state.view = 'send'; render();
     } else if (m || (sess && sess.ref && !DEMO)) {
       state.ref = m ? m[1] : sess.ref; state.token = m ? m[2] : sess.token; state.view = 'docs';
-      const d = store.get(DRAFT_KEY); if (d && d.lang === 'en') state.lang = 'en';
+      const d = store.get(draftKey()); if (d && d.lang === 'en') state.lang = 'en';
       try {
         const r = await fetch('api/upload/' + encodeURIComponent(state.ref), { headers: { 'X-Upload-Token': state.token } });
         const res = await r.json();
@@ -911,8 +1368,12 @@
     } else {
       render(loadDraft());
     }
+    bindLang();
+  }
+  function bindLang() {
     $('lang-btn').addEventListener('click', () => {
       state.lang = state.lang === 'ar' ? 'en' : 'ar';
+      store.set('iq-lang', state.lang);
       if (Object.keys(state.errors).length) state.errors = validateAll();
       const y = window.scrollY;
       render(false); window.scrollTo({ top: y });
