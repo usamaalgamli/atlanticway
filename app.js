@@ -1301,11 +1301,12 @@
     $('steps').hidden = true;
     if (!me || !me.admin) { go('info'); return; }
     renderLoading();
-    const [pr, ir, fr] = await Promise.all([sb.from('profiles').select('*'), sb.from('intake').select('*'), sb.from('files').select('user_id')]);
+    const [pr, ir, fr, ar] = await Promise.all([sb.from('profiles').select('*'), sb.from('intake').select('*'), sb.from('files').select('user_id'), sb.from('admins').select('user_id')]);
+    const lawyers = new Set([me.user.id, ...((ar && ar.data) || []).map((x) => x.user_id)]);
     if (pr.error || ir.error) { $('main').replaceChildren(h('p', { class: 'form-msg bad' }, t('errNet'))); return; }
     const intake = Object.fromEntries((ir.data || []).map((x) => [x.user_id, x]));
     const nfiles = {}; (fr.data || []).forEach((x) => { nfiles[x.user_id] = (nfiles[x.user_id] || 0) + 1; });
-    const rows = (pr.data || []).map((p) => {
+    const rows = (pr.data || []).filter((p) => !lawyers.has(p.id)).map((p) => {
       const it = intake[p.id] || {}; const v = it.answers || {};
       return { id: p.id, email: p.email, status: p.status, name: clientName(v, p.email), phone: v.phone || '', ref: it.ref || '', submitted: it.submitted_at, updated: it.updated_at || p.created_at, files: nfiles[p.id] || 0 };
     }).sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));

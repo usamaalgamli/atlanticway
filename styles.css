@@ -104,7 +104,7 @@ p { margin: 0; }
 .opt { color: var(--muted); font-weight: 400; font-size: 13px; }
 .help { color: var(--muted); font-size: 13px; }
 .err { color: var(--danger); font-size: 13px; font-weight: 500; }
-input[type="text"], input[type="tel"], input[type="email"], select, textarea {
+input[type="text"], input[type="tel"], input[type="email"], input[type="password"], input[type="search"], select, textarea {
   width: 100%; min-height: 44px; padding: 9px 12px; font: inherit; font-size: 16px; color: var(--ink);
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
 }
