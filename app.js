@@ -516,7 +516,6 @@
     $('privacy').textContent = t(STATIC ? 'privacyStatic' : 'privacy');
     const aa = $('acct-actions');
     if (aa) aa.replaceChildren(...(ACCT && me && state.view !== 'deactivated' ? [
-      me.admin ? h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('admin') }, t('adminBtn')) : null,
       h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('account') }, t('myAccount')),
     ].filter(Boolean) : []));
     const cc = $('contact-cards');
@@ -969,6 +968,7 @@
   const siteUrl = () => location.origin + location.pathname;
 
   async function bootAccount() {
+    window.addEventListener('hashchange', () => { if (location.hash === '#admin' && me && me.admin) go('admin'); });
     const pref = store.get('iq-lang'); if (pref === 'en' || pref === 'ar') state.lang = pref;
     const recovery = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
     state.view = 'loading'; render();
@@ -1176,7 +1176,8 @@
       h('div', { class: 'danger-zone' },
         h('div', null, deact, h('p', { class: 'help' }, t('deactivateNote'))),
         h('div', null, del, h('p', { class: 'help' }, t('deleteNote')))),
-      msg));
+      msg,
+      me.admin ? h('button', { type: 'button', class: 'admin-link', 'aria-label': t('adminBtn'), onclick: () => go('admin') }, '·') : null));
     $('acct-title').focus({ preventScroll: true });
   }
 
