@@ -405,4 +405,4 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .ans-head { margin-top: 8px; font-family: var(--font-display); }
 .prewrap { white-space: pre-wrap; margin: 0; }
 @media print { .no-print, .top-actions, #acct-actions { display: none !important; } .ans-sec { break-inside: avoid; } }
-.admin-dot { color: inherit; text-decoration: none; cursor: text; padding: 0 3px; }
+.admin-dot { color: inherit; text-decoration: none; cursor: text; padding: 6px 0; }
