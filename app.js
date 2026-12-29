@@ -949,8 +949,10 @@
   }
 
   // ---------- accounts (Supabase) ----------
+  function clearAdminHash() { if (location.hash === '#admin') history.replaceState(null, '', location.pathname + location.search); }
   function go(view) {
     if (state.view === 'info' || state.view === 'send') saveDraftNow(true);
+    if (view === 'admin' || view === 'admin-client') { if (location.hash !== '#admin') history.replaceState(null, '', '#admin'); } else clearAdminHash();
     state.view = view; render(false); window.scrollTo({ top: 0 });
   }
   function renderLoading(text) {
@@ -973,7 +975,7 @@
   let wantAdmin = false;
   function openAdmin() {
     if (me && me.admin) { go('admin'); return; }
-    if (!me) { wantAdmin = true; authMode = 'signin'; state.view = 'auth'; render(false); window.scrollTo({ top: 0 }); }
+    if (!me) { wantAdmin = true; authMode = 'lawyer'; if (location.hash !== '#admin') history.replaceState(null, '', '#admin'); state.view = 'auth'; render(false); window.scrollTo({ top: 0 }); }
   }
   async function bootAccount() {
     window.addEventListener('hashchange', () => { if (location.hash === '#admin') openAdmin(); });
@@ -987,7 +989,7 @@
     try { const r = await sb.auth.getSession(); session = r.data && r.data.session; } catch (e) { session = null; }
     if (recovery) { authMode = 'newpw'; state.view = 'auth'; render(); return; }
     if (session && session.user) { await afterSignIn(session.user); return; }
-    authMode = /signup/.test(location.hash) ? 'signup' : 'signin';
+    if (location.hash === '#admin') { wantAdmin = true; authMode = 'lawyer'; } else authMode = /signup/.test(location.hash) ? 'signup' : 'signin';
     state.view = 'auth'; render();
   }
 
@@ -1051,9 +1053,9 @@
     const flash = state.flash ? h('div', { class: 'banner-inline info', role: 'status' }, h('span', null, t(state.flash))) : null;
     state.flash = null;
 
-    if (authMode === 'signin' || authMode === 'signup') {
+    if (authMode === 'signin' || authMode === 'signup' || authMode === 'lawyer') {
       const up = authMode === 'signup';
-      title = up ? 'signUpTitle' : 'signInTitle';
+      title = up ? 'signUpTitle' : authMode === 'lawyer' ? 'lawyerTitle' : 'signInTitle';
       const btn = h('button', { type: 'submit', class: 'btn primary big' }, t(up ? 'signUpBtn' : 'signInBtn'));
       const form = h('form', { novalidate: true, class: 'auth-form' },
         inp('a-email', t('emailL'), 'email', { attrs: { autocomplete: up ? 'email' : 'username', inputmode: 'email', value: authEmail } }),
@@ -1082,7 +1084,9 @@
           await afterSignIn(data.user);
         } catch (err) { busy(btn, false, up ? 'signUpBtn' : 'signInBtn'); say(authErr(err)); }
       });
-      body = [form, h('div', { class: 'auth-links' }, up ? link('haveAccount', 'signin') : link('noAccount', 'signup'), up ? null : link('forgot', 'forgot'))];
+      body = [form, authMode === 'lawyer'
+        ? h('div', { class: 'auth-links' }, h('button', { type: 'button', class: 'btn link', onclick: () => { wantAdmin = false; clearAdminHash(); authMode = 'signin'; render(false); } }, t('backToSignIn')), link('forgot', 'forgot'))
+        : h('div', { class: 'auth-links' }, up ? link('haveAccount', 'signin') : link('noAccount', 'signup'), up ? null : link('forgot', 'forgot'))];
     } else if (authMode === 'forgot') {
       title = 'forgotTitle';
       const btn = h('button', { type: 'submit', class: 'btn primary big' }, t('sendLink'));
@@ -1125,7 +1129,7 @@
     }
     $('main').replaceChildren(h('section', { class: 'auth' },
       h('h2', { id: 'auth-title', tabindex: '-1' }, t(title)),
-      authMode === 'signin' || authMode === 'signup' ? h('p', { class: 'intro' }, t('authIntro')) : null,
+      authMode === 'lawyer' ? h('p', { class: 'intro' }, t('lawyerIntro')) : authMode === 'signin' || authMode === 'signup' ? h('p', { class: 'intro' }, t('authIntro')) : null,
       flash, ...body));
     const first = document.querySelector('.auth input'); if (first && !first.value) first.focus({ preventScroll: true });
   }
