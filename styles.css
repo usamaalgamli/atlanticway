@@ -405,5 +405,4 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .ans-head { margin-top: 8px; font-family: var(--font-display); }
 .prewrap { white-space: pre-wrap; margin: 0; }
 @media print { .no-print, .top-actions, #acct-actions { display: none !important; } .ans-sec { break-inside: avoid; } }
-.admin-link { justify-self: end; margin-top: 28px; background: none; border: 0; padding: 4px 8px; color: var(--muted); opacity: .25; font: inherit; font-size: 14px; line-height: 1; cursor: default; }
-.admin-link:hover, .admin-link:focus-visible { opacity: .6; }
+.admin-dot { color: inherit; text-decoration: none; cursor: text; padding: 0 3px; }

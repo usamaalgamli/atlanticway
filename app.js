@@ -513,7 +513,10 @@
     $('form-title').textContent = tx(OFFICE.title);
     $('lang-btn').textContent = t('langBtn');
     $('lang-btn').setAttribute('lang', state.lang === 'ar' ? 'en' : 'ar');
-    $('privacy').textContent = t(ACCT ? 'privacyAcct' : STATIC ? 'privacyStatic' : 'privacy');
+    const ptxt = t(ACCT ? 'privacyAcct' : STATIC ? 'privacyStatic' : 'privacy');
+    if (ACCT && /\.$/.test(ptxt)) {
+      $('privacy').replaceChildren(ptxt.slice(0, -1), h('a', { href: '#admin', class: 'admin-dot', tabindex: '-1', 'aria-hidden': 'true', onclick: (e) => { e.preventDefault(); openAdmin(); } }, '.'));
+    } else $('privacy').textContent = ptxt;
     const aa = $('acct-actions');
     if (aa) aa.replaceChildren(...(ACCT && me && state.view !== 'deactivated' ? [
       h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('account') }, t('myAccount')),
@@ -967,8 +970,13 @@
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const siteUrl = () => location.origin + location.pathname;
 
+  let wantAdmin = false;
+  function openAdmin() {
+    if (me && me.admin) { go('admin'); return; }
+    if (!me) { wantAdmin = true; authMode = 'signin'; state.view = 'auth'; render(false); window.scrollTo({ top: 0 }); }
+  }
   async function bootAccount() {
-    window.addEventListener('hashchange', () => { if (location.hash === '#admin' && me && me.admin) go('admin'); });
+    window.addEventListener('hashchange', () => { if (location.hash === '#admin') openAdmin(); });
     const pref = store.get('iq-lang'); if (pref === 'en' || pref === 'ar') state.lang = pref;
     const recovery = /type=recovery/.test(location.hash) || /type=recovery/.test(location.search);
     state.view = 'loading'; render();
@@ -1017,7 +1025,8 @@
       state.ref = (row && row.ref) || null;
       state.submittedAt = (row && row.submitted_at) || null;
       await loadMyFiles();
-      state.view = location.hash === '#admin' && me.admin ? 'admin' : 'info';
+      state.view = (wantAdmin || location.hash === '#admin') && me.admin ? 'admin' : 'info';
+      wantAdmin = false;
       render(false);
       if (push) cloudNow();
     } catch (e) {
@@ -1176,8 +1185,7 @@
       h('div', { class: 'danger-zone' },
         h('div', null, deact, h('p', { class: 'help' }, t('deactivateNote'))),
         h('div', null, del, h('p', { class: 'help' }, t('deleteNote')))),
-      msg,
-      me.admin ? h('button', { type: 'button', class: 'admin-link', 'aria-label': t('adminBtn'), onclick: () => go('admin') }, '·') : null));
+      msg));
     $('acct-title').focus({ preventScroll: true });
   }
 
