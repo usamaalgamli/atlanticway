@@ -513,10 +513,9 @@
     $('form-title').textContent = tx(OFFICE.title);
     $('lang-btn').textContent = t('langBtn');
     $('lang-btn').setAttribute('lang', state.lang === 'ar' ? 'en' : 'ar');
-    const ptxt = t(ACCT ? 'privacyAcct' : STATIC ? 'privacyStatic' : 'privacy');
-    if (ACCT && /\.$/.test(ptxt)) {
-      $('privacy').replaceChildren(ptxt.slice(0, -1), h('a', { href: '#admin', class: 'admin-dot', tabindex: '-1', 'aria-hidden': 'true', onclick: (e) => { e.preventDefault(); openAdmin(); } }, '.'));
-    } else $('privacy').textContent = ptxt;
+    $('privacy').textContent = t(ACCT ? 'privacyAcct' : STATIC ? 'privacyStatic' : 'privacy');
+    const lock = document.querySelector('.foot .lock');
+    if (lock && ACCT && !lock._wired) { lock._wired = true; lock.classList.add('lock-link'); lock.addEventListener('click', () => openAdmin()); }
     const aa = $('acct-actions');
     if (aa) aa.replaceChildren(...(ACCT && me && state.view !== 'deactivated' ? [
       h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('account') }, t('myAccount')),
