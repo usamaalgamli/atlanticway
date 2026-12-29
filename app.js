@@ -513,7 +513,7 @@
     $('form-title').textContent = tx(OFFICE.title);
     $('lang-btn').textContent = t('langBtn');
     $('lang-btn').setAttribute('lang', state.lang === 'ar' ? 'en' : 'ar');
-    $('privacy').textContent = t(STATIC ? 'privacyStatic' : 'privacy');
+    $('privacy').textContent = t(ACCT ? 'privacyAcct' : STATIC ? 'privacyStatic' : 'privacy');
     const aa = $('acct-actions');
     if (aa) aa.replaceChildren(...(ACCT && me && state.view !== 'deactivated' ? [
       h('button', { type: 'button', class: 'btn ghost small', onclick: () => go('account') }, t('myAccount')),

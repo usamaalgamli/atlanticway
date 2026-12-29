@@ -1169,6 +1169,7 @@
     noClients: L('لا يوجد عملاء بعد.', 'No clients yet.'),
     printL: L('طباعة', 'Print'),
     loadingL: L('جارٍ التحميل…', 'Loading…'),
+    privacyAcct: L('تُحفظ معلوماتك وملفاتك في حسابك بشكل آمن، ولا يطّلع عليها إلا أنت والمحامي. يمكنك حذفها في أي وقت من «حسابي».', 'Your information and files are kept securely in your account. Only you and the lawyer can see them. You can delete them any time from My account.'),
     privacyStatic: L('تصل إجاباتك إلى المكتب فقط عبر واتساب أو البريد الإلكتروني الذي تختاره، ولا تُحفظ على أي خادم.', 'Your answers reach the office only through the WhatsApp or email you choose. They are not stored on any server.'),
     emailLabel: L('البريد الإلكتروني', 'Email'),
     whatsappLabel: L('واتساب', 'WhatsApp'),
