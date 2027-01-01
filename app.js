@@ -1038,6 +1038,21 @@
     }
   }
 
+  const EYE_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF_SVG = EYE_SVG.replace('</svg>', '<path d="M4 4l16 16"/></svg>');
+  function pwBox(id, label, attrs) {
+    const input = h('input', Object.assign({ id, type: 'password', dir: 'ltr', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' }, attrs));
+    const eye = h('button', { type: 'button', class: 'eye' });
+    const paint = () => {
+      const shown = input.type === 'text';
+      eye.replaceChildren(icon(shown ? EYE_OFF_SVG : EYE_SVG));
+      const name = t(shown ? 'hidePw' : 'showPw'); eye.setAttribute('aria-label', name + ': ' + label); eye.title = name;
+    };
+    eye.addEventListener('click', () => { input.type = input.type === 'password' ? 'text' : 'password'; paint(); });
+    paint();
+    return h('div', { class: 'pw-box' }, input, eye);
+  }
+
   function renderAuth() {
     if (observer) observer.disconnect();
     $('steps').hidden = true;
@@ -1045,7 +1060,7 @@
     const say = (k, good, vars) => { msg.textContent = t(k, vars); msg.className = 'form-msg ' + (good ? 'good' : 'bad'); msg.hidden = false; };
     const inp = (id, label, type, extra) => h('div', { class: 'field' }, h('label', { class: 'lbl', for: id }, label),
       extra && extra.hint ? h('p', { class: 'help' }, extra.hint) : null,
-      h('input', Object.assign({ id, type, dir: 'ltr' }, extra && extra.attrs)));
+      type === 'password' ? pwBox(id, label, extra && extra.attrs) : h('input', Object.assign({ id, type, dir: 'ltr' }, extra && extra.attrs)));
     const link = (k, mode) => h('button', { type: 'button', class: 'btn link', onclick: () => { authMode = mode; render(false); } }, t(k));
     const busy = (btn, on, k) => { btn.disabled = on; btn.textContent = on ? t('working') : t(k); };
     let title = 'signInTitle'; let body = [];

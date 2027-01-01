@@ -1095,6 +1095,8 @@
     emailL: L('البريد الإلكتروني', 'Email'),
     passwordL: L('كلمة المرور', 'Password'),
     password2L: L('أعد كتابة كلمة المرور', 'Repeat the password'),
+    showPw: L('إظهار كلمة المرور', 'Show password'),
+    hidePw: L('إخفاء كلمة المرور', 'Hide password'),
     pwHint: L('ثمانية أحرف على الأقل', 'At least 8 characters'),
     signInBtn: L('تسجيل الدخول', 'Sign in'),
     signUpBtn: L('إنشاء الحساب', 'Create account'),

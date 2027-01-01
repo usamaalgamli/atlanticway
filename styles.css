@@ -406,3 +406,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .prewrap { white-space: pre-wrap; margin: 0; }
 @media print { .no-print, .top-actions, #acct-actions { display: none !important; } .ans-sec { break-inside: avoid; } }
 .lock-link { cursor: pointer; padding: 8px; margin: -8px; display: inline-flex; }
+.pw-box { position: relative; }
+.pw-box input { padding-right: 50px; }
+.eye { position: absolute; right: 2px; top: 0; bottom: 0; width: 44px; display: grid; place-items: center; background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; border-radius: 8px; }
+.eye:hover, .eye:focus-visible { color: var(--accent); }
+input::-ms-reveal { display: none; }
